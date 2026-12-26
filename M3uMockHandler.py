@@ -2,11 +2,9 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import urlparse, parse_qs
 import json, os
 
-# ✅ بيانات الاعتماد
 VALID_USERNAME = "GoogleReviewTest"
 VALID_PASSWORD = "TestPass123"
 
-# ✅ الروابط الثلاثة HLS (Mux) — للقنوات المباشرة
 STREAM_URLS = [
     "https://test-streams.mux.dev/x36xhzz/url_6/193039199_mp4_h264_aac_hq_7.m3u8",
     "https://test-streams.mux.dev/pts_shift/master.m3u8",
@@ -19,10 +17,9 @@ CHANNEL_NAMES = [
     "Test Stream 3 - Mux HLS",
 ]
 
-# ✅ روابط أفلام MP4 (مفتوحة المصدر)
 MOVIE_URLS = [
-    "https://test-streams.mux.dev/x36xhzz/url_6/193039199_mp4_h264_aac_hq_7.m3u8",
-    "https://test-streams.mux.dev/x36xhzz/url_6/193039199_mp4_h264_aac_hq_7.m3u8",
+    "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4",
+    "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/Sintel.mp4",
 ]
 
 MOVIE_NAMES = [
@@ -40,25 +37,19 @@ class M3uMockHandler(BaseHTTPRequestHandler):
         self.wfile.write(json.dumps(obj).encode())
 
     def send_m3u(self):
-        """إرسال ملف M3U نصي كامل (قنوات + أفلام)"""
         lines = ["#EXTM3U"]
-
-        # قنوات Live (HLS)
         for i, (name, url) in enumerate(zip(CHANNEL_NAMES, STREAM_URLS)):
             lines.append(
                 f'#EXTINF:-1 tvg-id="live{i+1}" tvg-name="{name}" '
                 f'tvg-logo="" group-title="Test Live",{name}'
             )
             lines.append(url)
-
-        # أفلام VOD (MP4)
         for i, (name, url) in enumerate(zip(MOVIE_NAMES, MOVIE_URLS)):
             lines.append(
                 f'#EXTINF:-1 tvg-id="movie{i+1}" tvg-name="{name}" '
                 f'tvg-logo="" group-title="Test Movies",{name}'
             )
             lines.append(url)
-
         content = "\n".join(lines)
         self.send_response(200)
         self.send_header("Content-Type", "application/x-mpegurl; charset=utf-8")
@@ -67,7 +58,6 @@ class M3uMockHandler(BaseHTTPRequestHandler):
         self.wfile.write(content.encode("utf-8"))
 
     def send_plain_m3u(self):
-        """إرسال M3U مبسط (قنوات فقط، بدون أفلام)"""
         lines = ["#EXTM3U"]
         for i, (name, url) in enumerate(zip(CHANNEL_NAMES, STREAM_URLS)):
             lines.append(f'#EXTINF:-1,{name}')
@@ -89,7 +79,17 @@ class M3uMockHandler(BaseHTTPRequestHandler):
         params = parse_qs(parsed.query)
         path = parsed.path
 
-        # ✅ 1. /get.php  أو  /playlist.m3u  →  ملف M3U كامل
+        # ✅ 0. /all.m3u → M3U كامل بدون مصادقة (للاستخدام في خانة M3U)
+        if path == "/all.m3u":
+            self.send_m3u()
+            return
+
+        # ✅ 1. /player_api.php → M3U كامل (لأن التطبيق يعامله كـ XC لكنه يريد M3U)
+        if path == "/player_api.php":
+            self.send_m3u()
+            return
+
+        # ✅ 2. /get.php أو /playlist.m3u أو /m3u أو / → M3U كامل
         if path in ("/get.php", "/get", "/playlist.m3u", "/m3u", "/"):
             if params and not self.check_auth(params):
                 self.send_response(401)
@@ -99,12 +99,12 @@ class M3uMockHandler(BaseHTTPRequestHandler):
             self.send_m3u()
             return
 
-        # ✅ 2. /channels.m3u  →  قنوات فقط (بدون أفلام)
+        # ✅ 3. /channels.m3u → قنوات فقط (بدون أفلام)
         if path == "/channels.m3u":
             self.send_plain_m3u()
             return
 
-        # ✅ 3. /live/{user}/{pass}/{id}.m3u8  →  302 إلى Mux HLS
+        # ✅ 4. /live/{user}/{pass}/{id}.m3u8 → 302 إلى Mux HLS
         if path.startswith("/live/"):
             parts = path.strip("/").split("/")
             if len(parts) >= 4:
@@ -130,7 +130,7 @@ class M3uMockHandler(BaseHTTPRequestHandler):
                 self.end_headers()
                 return
 
-        # ✅ 4. /movie/{user}/{pass}/{id}.mp4  →  302 إلى MP4
+        # ✅ 5. /movie/{user}/{pass}/{id}.mp4 → 302 إلى MP4
         if path.startswith("/movie/"):
             parts = path.strip("/").split("/")
             if len(parts) >= 4:
@@ -156,7 +156,7 @@ class M3uMockHandler(BaseHTTPRequestHandler):
                 self.end_headers()
                 return
 
-        # ✅ 5. أي مسار آخر  →  M3U كامل (افتراضي)
+        # ✅ 6. أي مسار آخر → M3U كامل (افتراضي)
         self.send_m3u()
 
     def log_message(self, format, *args):
